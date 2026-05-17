@@ -198,6 +198,7 @@ Rscript go_enrichment.R
 | `GO_annotation_results.csv` | GO enrichment results |
 | `dotplot.pdf` | Dotplot visualization |
 | `barplot.pdf` | Barplot visualization |
+| `cinetplot.pdf` | cinetplot visualization |
 
 ---
 
@@ -226,5 +227,5 @@ NRF1_target_genes.txt
  ↓
 go_enrichment.R
  ↓
-dotplot.pdf & barplot.pdf
+dotplot.pdf & barplot.pdf & cnetplot.pdf
 ```
