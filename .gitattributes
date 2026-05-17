@@ -1,0 +1,2 @@
+promoterSeq.fa filter=lfs diff=lfs merge=lfs -text
+dreg_hits.txt filter=lfs diff=lfs merge=lfs -text
