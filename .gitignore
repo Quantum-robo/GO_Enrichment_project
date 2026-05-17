@@ -1,0 +1,8 @@
+promoterSeq.fa
+dreg_hits.txt
+human_gene_annotation.tsv
+filtered.tsv
+output.bed
+promoters.bed
+hg38.fa.fai
+*.gz
