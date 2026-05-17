@@ -2,51 +2,38 @@
 
 ## Objective
 
-The goal of this project is to map genes to their biological functions to determine which specific genes are regulated by the NRF1 transcription factor.
+This project identifies genes regulated by the NRF1 transcription factor by:
 
-This is achieved by:
-
-1. Checking whether the **NRF1 binding motif** exists within gene promoter regions.
-2. Performing a **Gene Ontology (GO) enrichment analysis** on the identified target genes.
+1. Searching promoter regions for the NRF1 motif (`GCGC..GCGC`)
+2. Extracting target genes
+3. Performing GO enrichment analysis
 
 ---
 
 # 1. Environment Setup
 
-To isolate the bioinformatics tools and dependencies, we use a Conda virtual environment.
-
-## Clone the Repository
+## Clone Repository
 
 ```bash
 git clone https://github.com/satyanarayan-rao/CBB-Projects
 cd CBB-Projects/gene_ontology
 ```
 
-## Create and Activate Conda Environment
+## Create Environment & Install Tools
 
 ```bash
 conda create -n go_enrichment python=3.12
 conda activate go_enrichment
+
+conda install -c conda-forge -c bioconda \
+bedtools emboss r-base \
+bioconductor-clusterprofiler \
+bioconductor-org.hs.eg.db
 ```
-
-## Install Required Tools
-
-```bash
-conda install -c bioconda emboss bedtools
-```
-
-Required packages:
-
-- **EMBOSS** → motif searching (`dreg`)
-- **BEDTools** → genomic interval processing
 
 ---
 
-# 2. Data Acquisition & Extraction
-
-Download the required human genome datasets and chromosome size information.
-
-> The chromosome sizes file is essential to prevent coordinate underflow errors during promoter region expansion.
+# 2. Download & Extract Data
 
 ## Download Files
 
@@ -56,7 +43,9 @@ wget https://hgdownload.soe.ucsc.edu/goldenpath/hg38/bigZips/hg38.chrom.sizes
 wget https://hgdownload.soe.ucsc.edu/goldenpath/hg38/bigZips/hg38.fa.gz
 ```
 
-## Extract Datasets
+> Ensure `human_gene_annotation.tsv.gz` is present.
+
+## Extract Files
 
 ```bash
 gunzip hg38.fa.gz
@@ -65,191 +54,177 @@ gunzip human_gene_annotation.tsv.gz
 
 ---
 
-# 3. Task 1: Data Preprocessing & Formatting
+# 3. Data Preprocessing
 
-The raw annotation dataset contains:
-
-- Non-standard chromosomes
-- Unformatted coordinate data
-
-To process the large dataset efficiently without exhausting system memory, we use **stdin streaming pipelines** with custom Python scripts.
-
----
-
-## Step 1: Create `filter.py`
-
-This script removes unwanted chromosomes and retains only:
-
-- Chromosomes `1–22`
-- `X`
-- `Y`
+## `filter.py`
 
 ```python
-# filter.py
-
 import sys
 
-valid_chromosomes = {f"chr{i}" for i in range(1, 23)}
-valid_chromosomes.update(["chrX", "chrY"])
+valid={f"chr{i}" for i in range(1,23)}|{"chrX","chrY"}
 
 for line in sys.stdin:
-    cols = line.strip().split("\t")
-
-    if cols[0] in valid_chromosomes:
+    if line.split("\t")[0] in valid:
         print(line.strip())
 ```
 
 ---
 
-## Step 2: Create `transform.py`
-
-This script converts the TSV annotation format into standard BED format.
+## `transform.py`
 
 ```python
-# transform.py
-
 import sys
 
 for line in sys.stdin:
-    cols = line.strip().split("\t")
-
-    chrom = cols[0]
-    start = cols[1]
-    end = cols[2]
-    gene = cols[3]
-    strand = cols[4]
-
-    print(f"{chrom}\t{start}\t{end}\t{gene}\t0\t{strand}")
+    c=line.strip().split("\t")
+    print(f"{c[0]}\t{c[1]}\t{c[2]}\t{c[3]}\t0\t{c[4]}")
 ```
 
 ---
 
-## Step 3: Execute the Streaming Pipeline
-
-### Filter Invalid Chromosomes
+## Run Pipeline
 
 ```bash
 cat human_gene_annotation.tsv | python filter.py > filtered.tsv
-```
 
-### Convert to BED Format
-
-```bash
 cat filtered.tsv | python transform.py > output.bed
 ```
 
 ---
 
-# 4. Task 2: Promoter Extraction & Motif Search
+# 4. Promoter Extraction
 
-Transcription factors typically bind upstream of genes.
+## Generate Promoters
 
-To identify promoter regions:
+```bash
+bedtools slop -l 500 -r 0 -s -g hg38.chrom.sizes \
+< output.bed > promoters.bed
+```
 
-- Extend gene coordinates **500 bases upstream**
-- Perform strand-aware shifting
+## Extract FASTA Sequences
+
+```bash
+bedtools getfasta -fi hg38.fa \
+-bed promoters.bed \
+-fo promoterSeq.fa -name
+```
 
 ---
 
-## Step 1: Generate Promoter Regions
+# 5. Motif Search & Gene Extraction
 
-```bash
-bedtools slop \
-    -l 500 \
-    -r 0 \
-    -s \
-    -g hg38.chrom.sizes \
-    < output.bed > promoters.bed
+## `find_NRF1.py`
+
+```python
+import re
+
+motif=re.compile(r"GCGC[ACGT]{2}GCGC",re.I)
+genes=set()
+
+with open("promoterSeq.fa") as f:
+    for line in f:
+        line=line.strip()
+
+        if line.startswith(">"):
+            try:g=line.split("|")[1].split("::")[0]
+            except:g=None
+
+        elif g and motif.search(line):
+            genes.add(g)
+
+with open("NRF1_target_genes.txt","w") as o:
+    o.write("\n".join(sorted(genes)))
+
+print("Found",len(genes),"genes")
 ```
-
-### Explanation
-
-| Option | Meaning |
-|---|---|
-| `-l 500` | Extend 500 bases to the left |
-| `-r 0` | No extension to the right |
-| `-s` | Strand-aware processing |
-| `-g` | Chromosome size reference |
 
 ---
 
-## Step 2: Extract Promoter DNA Sequences
-
-Extract FASTA sequences corresponding to promoter coordinates.
+## Run Script
 
 ```bash
-bedtools getfasta \
-    -fi hg38.fa \
-    -bed promoters.bed \
-    -fo promoterSeq.fa \
-    -name
+python find_NRF1.py
 ```
-
-### Output
-
-`promoterSeq.fa` contains promoter DNA sequences in FASTA format.
 
 ---
 
-## Step 3: Search for NRF1 Binding Motif
+# 6. GO Enrichment Analysis
 
-Use **DREG** from the EMBOSS suite to scan promoter sequences for the NRF1 motif:
+## `go_enrichment.R`
 
-```text
-GCGC..GCGC
+```r
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+g=read.table("NRF1_target_genes.txt",
+header=F,stringsAsFactors=F)$V1
+
+ego=enrichGO(
+gene=g,
+OrgDb=org.Hs.eg.db,
+keyType="SYMBOL",
+ont="BP",
+pAdjustMethod="BH",
+qvalueCutoff=0.01
+)
+
+write.csv(as.data.frame(ego),
+"GO_annotation_results.csv")
+
+pdf("dotplot.pdf",8,8)
+print(dotplot(ego,showCategory=20))
+dev.off()
+
+pdf("barplot.pdf",8,8)
+print(barplot(ego,showCategory=20))
+dev.off()
 ```
 
-Run motif search:
+---
+
+## Run GO Analysis
 
 ```bash
-dreg \
-    -sequence promoterSeq.fa \
-    -pattern "GCGC..GCGC" \
-    -outfile dreg_hits.txt
+Rscript go_enrichment.R
 ```
 
 ---
 
 # Final Output
 
-The generated file:
-
-```text
-dreg_hits.txt
-```
-
-contains the list of promoter regions (and associated genes) containing the NRF1 binding motif.
-
-These genes can now be used for downstream:
-
-- Gene Ontology (GO) enrichment analysis
-- Functional annotation
-- Regulatory pathway analysis
+| File | Description |
+|---|---|
+| `NRF1_target_genes.txt` | NRF1 regulated genes |
+| `GO_annotation_results.csv` | GO enrichment results |
+| `dotplot.pdf` | Dotplot visualization |
+| `barplot.pdf` | Barplot visualization |
 
 ---
 
 # Workflow Summary
 
 ```text
-Raw Annotation TSV
-        ↓
+TSV
+ ↓
 filter.py
-        ↓
+ ↓
 transform.py
-        ↓
+ ↓
 output.bed
-        ↓
+ ↓
 bedtools slop
-        ↓
+ ↓
 promoters.bed
-        ↓
+ ↓
 bedtools getfasta
-        ↓
+ ↓
 promoterSeq.fa
-        ↓
-dreg motif search
-        ↓
-dreg_hits.txt
-        ↓
-GO Enrichment Analysis
+ ↓
+find_NRF1.py
+ ↓
+NRF1_target_genes.txt
+ ↓
+go_enrichment.R
+ ↓
+dotplot.pdf & barplot.pdf
 ```
